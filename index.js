@@ -1,24 +1,16 @@
 const express = require("express");
-
 const app = express();
 app.use(express.json());
 
-// ──────────────────────────────────────────
-// CONFIGURACIÓN — pon tus credenciales aquí
-// ──────────────────────────────────────────
-const ANTHROPIC_API_KEY  = process.env.ANTHROPIC_API_KEY;   // tu clave de Claude
-const WHATSAPP_TOKEN     = process.env.WHATSAPP_TOKEN;       // token de Meta
-const WHATSAPP_PHONE_ID  = process.env.WHATSAPP_PHONE_ID;   // Phone Number ID de Meta
+const GROQ_API_KEY      = process.env.GROQ_API_KEY;
+const WHATSAPP_TOKEN    = process.env.WHATSAPP_TOKEN;
+const WHATSAPP_PHONE_ID = process.env.WHATSAPP_PHONE_ID;
 
-// ──────────────────────────────────────────
-// WEBHOOK — Shopify llama aquí al crear pedido
-// ──────────────────────────────────────────
 app.post("/webhook", async (req, res) => {
-  res.sendStatus(200); // responde rápido a Shopify
+  res.sendStatus(200);
 
   const order = req.body;
 
-  // Solo pedidos contra entrega (COD)
   if (order.payment_gateway !== "cash_on_delivery") return;
 
   const customer = order.billing_address?.first_name || "Cliente";
@@ -31,51 +23,37 @@ app.post("/webhook", async (req, res) => {
 
   if (!phone) return console.log("Sin número de teléfono");
 
-  // 1️⃣ Generar mensaje con Valeria (Claude)
-  const mensaje = await generarMensajeValeria({ customer, phone, address, product, total, currency, orderId });
-
-  // 2️⃣ Enviar por WhatsApp
+  const mensaje = await generarMensajeValeria({ customer, address, product, total, currency, orderId });
   await enviarWhatsApp(phone, mensaje);
 });
 
-// ──────────────────────────────────────────
-// VALERIA — genera el mensaje con IA
-// ──────────────────────────────────────────
 async function generarMensajeValeria({ customer, address, product, total, currency, orderId }) {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-api-key": ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01"
+      "Authorization": `Bearer ${GROQ_API_KEY}`
     },
     body: JSON.stringify({
-      model: "claude-sonnet-4-6",
+      model: "llama3-8b-8192",
       max_tokens: 300,
-      system: `Eres Valeria, asistente virtual amigable y cálida de una tienda de dropshipping colombiana.
-Tu tarea es escribir UN mensaje de WhatsApp corto para confirmar un pedido contra entrega.
-El mensaje debe: saludar por nombre, mencionar el producto, confirmar la dirección y el total, y preguntar si confirma el pedido.
-Usa español colombiano, tono cálido. Máximo 5 líneas. Sin asteriscos ni markdown.`,
-      messages: [{
-        role: "user",
-        content: `Escribe el mensaje para:
-Nombre: ${customer}
-Pedido: ${orderId}
-Producto: ${product}
-Total: ${currency} ${total}
-Dirección: ${address}`
-      }]
+      messages: [
+        {
+          role: "system",
+          content: `Eres Valeria, asistente virtual amigable y cálida de una tienda de dropshipping colombiana. Tu tarea es escribir UN mensaje de WhatsApp corto para confirmar un pedido contra entrega. El mensaje debe: saludar por nombre, mencionar el producto, confirmar la dirección y el total, y preguntar si confirma el pedido. Usa español colombiano, tono cálido. Máximo 5 líneas. Sin asteriscos ni markdown.`
+        },
+        {
+          role: "user",
+          content: `Escribe el mensaje para:\nNombre: ${customer}\nPedido: ${orderId}\nProducto: ${product}\nTotal: ${currency} ${total}\nDirección: ${address}`
+        }
+      ]
     })
   });
   const data = await res.json();
-  return data.content?.[0]?.text || `Hola ${customer}, te escribimos para confirmar tu pedido de ${product} por ${currency} ${total}. ¿Confirmas tu pedido?`;
+  return data.choices?.[0]?.message?.content || `Hola ${customer}, te escribimos para confirmar tu pedido de ${product} por ${currency} ${total}. ¿Confirmas tu pedido?`;
 }
 
-// ──────────────────────────────────────────
-// WHATSAPP — envía el mensaje al cliente
-// ──────────────────────────────────────────
 async function enviarWhatsApp(phone, mensaje) {
-  // Limpia el número: quita espacios, guiones, +
   const numero = phone.replace(/[\s\-\+]/g, "");
 
   await fetch(`https://graph.facebook.com/v19.0/${WHATSAPP_PHONE_ID}/messages`, {
@@ -92,11 +70,8 @@ async function enviarWhatsApp(phone, mensaje) {
     })
   });
 
-  console.log(`✅ Mensaje enviado a ${numero}`);
+  console.log(`Mensaje enviado a ${numero}`);
 }
 
-// ──────────────────────────────────────────
-// INICIO
-// ──────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`🤖 Valeria corriendo en puerto ${PORT}`));
+app.listen(PORT, () => console.log(`Valeria corriendo en puerto ${PORT}`));
